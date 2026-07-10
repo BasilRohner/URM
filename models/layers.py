@@ -11,7 +11,13 @@ import math
 try:
     from flash_attn_interface import flash_attn_func
 except ImportError:
-    from flash_attn import flash_attn_func
+    try:
+        from flash_attn import flash_attn_func
+    except ImportError:
+        # flash-attn is CUDA-only and not always installed (e.g. CPU smoke tests).
+        # Attention.forward falls back to torch's scaled_dot_product_attention when
+        # this is None. GPU runs with flash-attn installed are unaffected.
+        flash_attn_func = None
 
 from models.common import trunc_normal_init_
 
@@ -126,13 +132,22 @@ class Attention(nn.Module):
             cos, sin = cos_sin
             query, key = apply_rotary_pos_emb(query, key, cos, sin)
 
-        # flash attn
-        attn_output = flash_attn_func(q=query, k=key, v=value, causal=self.causal)
-        if isinstance(attn_output, tuple):  # fa2 and fa3 compatibility
-            attn_output = attn_output[0]
+        # flash attn (or SDPA fallback when flash-attn is unavailable, e.g. CPU)
+        if flash_attn_func is not None:
+            attn_output = flash_attn_func(q=query, k=key, v=value, causal=self.causal)
+            if isinstance(attn_output, tuple):  # fa2 and fa3 compatibility
+                attn_output = attn_output[0]
+        else:
+            # scaled_dot_product_attention wants [b, heads, seq, dim]; our q/k/v are
+            # [b, seq, heads, dim]. Transpose in, run, transpose back to match the
+            # flash_attn output layout ([b, seq, heads, dim]) expected below.
+            attn_output = scaled_dot_product_attention(
+                query.transpose(1, 2), key.transpose(1, 2), value.transpose(1, 2),
+                is_causal=self.causal,
+            ).transpose(1, 2)
 
-        # attn_output: [batch_size, num_heads, seq_len, head_dim]
-        attn_output = attn_output.view(batch_size, seq_len, self.output_size)  # type: ignore
+        # attn_output: [batch_size, seq_len, num_heads, head_dim]
+        attn_output = attn_output.reshape(batch_size, seq_len, self.output_size)  # type: ignore
         return self.o_proj(attn_output)
 
 

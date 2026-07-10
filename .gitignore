@@ -1,0 +1,7 @@
+.venv-smoke/
+.venv/
+__pycache__/
+*.pyc
+checkpoints/
+logs/
+.env

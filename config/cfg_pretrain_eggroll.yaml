@@ -1,0 +1,73 @@
+# ARC training config -- EGGROLL evolution strategies (ES)
+
+defaults:
+  - arch: urm
+  - _self_
+
+hydra:
+  output_subdir: null
+
+# Data path
+data_path: data/arc-aug-1000
+
+evaluators:
+  # Pass@k EVAL is wired through the ARC evaluator's pass_Ks list. It is defined
+  # HERE explicitly (not present in cfg_pretrain.yaml) so create_evaluators
+  # forwards it via cfg.__pydantic_extra__ to ARC(pass_Ks=...). Overridable on
+  # the CLI as: 'evaluators.0.pass_Ks=[1,2,5,10,100,1000]' (verify the list-index
+  # override applies to the EvaluatorConfig extra field before the full sweep;
+  # if it does not, edit this YAML value or use a per-run config file instead).
+  - name: arc@ARC
+    pass_Ks: [1, 2, 5, 10, 100, 1000]
+
+# Names (declared here so struct-locked hydra allows plain overrides)
+project_name: arcagi-eggroll
+run_name: null
+checkpoint_path: null
+
+# Hyperparams - Training
+global_batch_size: 768
+grad_accum_steps: 1
+
+epochs: 200000
+eval_interval: 10
+checkpoint_every_eval: True
+
+# EMA (TOP-LEVEL; arch/urm.yaml's copies never reach the top-level config)
+ema: True
+ema_rate: 0.999
+loop_deltas: [0, 8]
+
+# lr / puzzle-emb lr still used: puzzle emb trains by gradient by default, and
+# `lr`/warmup/min_ratio drive the cosine schedule that also scales ES alpha.
+lr: 1e-4
+lr_min_ratio: 1.0
+lr_warmup_steps: 2000
+
+target_q_update_every: 4
+
+beta1: 0.9
+beta2: 0.95
+weight_decay: 0.1
+puzzle_emb_weight_decay: 0.1
+
+# Puzzle embedding training
+puzzle_emb_lr: 1e-2
+puzzle_emb_mode: gradient       # gradient | es | freeze
+
+use_muon: False
+
+# -------- EGGROLL ES --------
+es_population: 32               # N members per step
+es_sigma: 0.02                  # perturbation scale
+es_alpha: 0.05                  # ES learning rate (absorbs 1/sigma)
+es_rank: 1                      # low-rank r for A@B^T / sqrt(r)
+es_antithetic: False           # mirrored +/-sigma sampling (ablation)
+es_fitness_transform: centered_rank   # raw|mean_centered|zscore|centered_rank
+es_alpha_schedule: True        # cosine-schedule alpha like lr (parity)
+es_accumulate_fp32: True
+
+# -------- Pass@k TRAINING fitness --------
+es_pass_k: 1                    # k samples per puzzle (best-of-k)
+es_temperature: 0.05           # sampling temperature T (low -> argmax baseline)
+es_fitness_metric: token_acc   # token_acc|exact_acc|neg_loss
